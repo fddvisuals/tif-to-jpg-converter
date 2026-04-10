@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TIF → JPG Converter</title>
+  <script src="https://cdn.jsdelivr.net/npm/utif2@1.2.0/dist/UTIF.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5; color: #1a1a2e;
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 2rem;
+    }
+    .card {
+      background: #fff; border-radius: 16px;
+      box-shadow: 0 4px 24px rgba(0,0,0,.10);
+      padding: 2.5rem 2rem; width: 100%; max-width: 700px;
+    }
+    h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: .25rem; }
+    .subtitle { color: #666; font-size: .95rem; margin-bottom: 2rem; }
+    .badge {
+      display: inline-block; background: #e8faf0; color: #1a7a46;
+      font-size: .75rem; font-weight: 600; border-radius: 20px;
+      padding: .2rem .7rem; margin-left: .5rem; vertical-align: middle;
+    }
+    #drop-zone {
+      border: 2.5px dashed #c4c9d4; border-radius: 12px;
+      padding: 2.5rem 1.5rem; text-align: center; cursor: pointer;
+      transition: border-color .2s, background .2s;
+    }
+    #drop-zone.drag-over { border-color: #4f6ef7; background: #f0f3ff; }
+    #file-input { display: none; }
+    .drop-icon { font-size: 2.5rem; margin-bottom: .75rem; }
+    .drop-label { font-size: 1rem; color: #444; }
+    .drop-label span { color: #4f6ef7; font-weight: 600; }
+    .drop-hint { font-size: .82rem; color: #999; margin-top: .4rem; }
+    #file-list { margin-top: 1.25rem; }
+    .file-chip {
+      display: inline-flex; align-items: center; gap: .4rem;
+      background: #eef0ff; color: #3a4fc4; border-radius: 20px;
+      padding: .3rem .75rem; font-size: .82rem; margin: .2rem .2rem 0 0;
+    }
+    .file-chip .rm { cursor: pointer; font-weight: 700; color: #888; }
+    .file-chip .rm:hover { color: #e53e3e; }
+    .btn {
+      display: inline-block; padding: .7rem 1.6rem; border-radius: 8px;
+      font-size: 1rem; font-weight: 600; cursor: pointer; border: none;
+      transition: opacity .15s, transform .1s;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-primary { background: #4f6ef7; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #3a57e8; }
+    .btn-outline { background: transparent; border: 2px solid #4f6ef7; color: #4f6ef7; }
+    .btn-outline:hover:not(:disabled) { background: #f0f3ff; }
+    .actions { margin-top: 1.5rem; display: flex; gap: .75rem; flex-wrap: wrap; }
+    .quality-row {
+      display: flex; align-items: center; gap: .75rem;
+      margin-top: 1.25rem; font-size: .9rem; color: #555;
+    }
+    input[type=range] { flex: 1; accent-color: #4f6ef7; }
+    #quality-label { font-weight: 700; width: 2.5rem; text-align: right; color: #4f6ef7; }
+    #progress-wrap { display: none; margin-top: 1.5rem; }
+    progress { width: 100%; height: 8px; border-radius: 4px; appearance: none; overflow: hidden; }
+    progress::-webkit-progress-bar { background: #e8eaf6; border-radius: 4px; }
+    progress::-webkit-progress-value { background: #4f6ef7; border-radius: 4px; }
+    #progress-label { font-size: .85rem; color: #666; margin-top: .4rem; }
+    #results { margin-top: 1.75rem; display: none; }
+    .result-header {
+      font-size: 1rem; font-weight: 600; margin-bottom: .75rem;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem;
+    }
+    .result-list { list-style: none; }
+    .result-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: .6rem .75rem; border-radius: 8px; margin-bottom: .4rem;
+      font-size: .9rem; gap: .5rem;
+    }
+    .result-item.ok { background: #f0faf5; }
+    .result-item.err { background: #fff5f5; color: #c53030; }
+    .result-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dl-btn {
+      font-size: .8rem; padding: .3rem .75rem; border-radius: 6px;
+      text-decoration: none; background: #4f6ef7; color: #fff;
+      font-weight: 600; white-space: nowrap;
+    }
+    .dl-btn:hover { background: #3a57e8; }
+    .zip-btn {
+      font-size: .85rem; padding: .4rem 1rem; border-radius: 8px;
+      text-decoration: none; border: 2px solid #4f6ef7; color: #4f6ef7; font-weight: 600;
+    }
+    .zip-btn:hover { background: #f0f3ff; }
+    .err-list { margin-top: .75rem; font-size: .85rem; color: #c53030; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>TIF → JPG Converter <span class="badge">100% Private</span></h1>
+  <p class="subtitle">Files are converted in your browser — nothing is ever uploaded to a server.</p>
+
+  <div id="drop-zone" role="button" tabindex="0" aria-label="Drop TIF files here">
+    <div class="drop-icon">🖼️</div>
+    <p class="drop-label">Drag &amp; drop TIF files here, or <span id="browse-link">browse</span></p>
+    <p class="drop-hint">Supports .tif / .tiff &nbsp;·&nbsp; Bulk upload supported</p>
+    <input type="file" id="file-input" accept=".tif,.tiff" multiple />
+  </div>
+
+  <div id="file-list"></div>
+
+  <div class="quality-row">
+    <label for="quality-slider">JPG Quality:</label>
+    <input type="range" id="quality-slider" min="60" max="100" value="92" step="1" />
+    <span id="quality-label">92</span>
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-primary" id="convert-btn" disabled>Convert</button>
+    <button class="btn btn-outline" id="clear-btn" style="display:none">Clear</button>
+  </div>
+
+  <div id="progress-wrap">
+    <progress id="progress-bar" value="0" max="100"></progress>
+    <p id="progress-label">Processing…</p>
+  </div>
+
+  <div id="results">
+    <div class="result-header">
+      <span id="result-title"></span>
+      <a id="zip-btn" href="#" class="zip-btn" style="display:none">⬇ Download All (ZIP)</a>
+    </div>
+    <ul class="result-list" id="result-list"></ul>
+    <div id="err-list" class="err-list"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+let selectedFiles = [];
+let convertedBlobs = [];
+
+const dropZone      = document.getElementById("drop-zone");
+const fileInput     = document.getElementById("file-input");
+const browseLink    = document.getElementById("browse-link");
+const fileListEl    = document.getElementById("file-list");
+const convertBtn    = document.getElementById("convert-btn");
+const clearBtn      = document.getElementById("clear-btn");
+const qualitySlider = document.getElementById("quality-slider");
+const qualityLabel  = document.getElementById("quality-label");
+const progressWrap  = document.getElementById("progress-wrap");
+const progressBar   = document.getElementById("progress-bar");
+const progressLabel = document.getElementById("progress-label");
+const resultsEl     = document.getElementById("results");
+const resultTitle   = document.getElementById("result-title");
+const resultList    = document.getElementById("result-list");
+const zipBtn        = document.getElementById("zip-btn");
+const errListEl     = document.getElementById("err-list");
+
+qualitySlider.addEventListener("input", () => { qualityLabel.textContent = qualitySlider.value; });
+
+browseLink.addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+dropZone.addEventListener("click", () => fileInput.click());
+dropZone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); });
+fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; });
+dropZone.addEventListener("dragover",  (e) => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+dropZone.addEventListener("dragleave", ()  => dropZone.classList.remove("drag-over"));
+dropZone.addEventListener("drop", (e) => {
+  e.preventDefault(); dropZone.classList.remove("drag-over"); addFiles([...e.dataTransfer.files]);
+});
+
+function addFiles(files) {
+  const tifs = files.filter(f => /\.(tif|tiff)$/i.test(f.name));
+  tifs.forEach(f => { if (!selectedFiles.find(s => s.name === f.name && s.size === f.size)) selectedFiles.push(f); });
+  renderFileList();
+}
+function removeFile(i) { selectedFiles.splice(i, 1); renderFileList(); }
+function renderFileList() {
+  fileListEl.innerHTML = "";
+  selectedFiles.forEach((f, i) => {
+    const chip = document.createElement("span");
+    chip.className = "file-chip";
+    chip.innerHTML = esc(f.name) + ' <span class="rm" data-i="' + i + '" title="Remove">✕</span>';
+    fileListEl.appendChild(chip);
+  });
+  fileListEl.querySelectorAll(".rm").forEach(btn => btn.addEventListener("click", () => removeFile(+btn.dataset.i)));
+  convertBtn.disabled = selectedFiles.length === 0;
+  clearBtn.style.display = selectedFiles.length ? "" : "none";
+  resultsEl.style.display = "none";
+}
+clearBtn.addEventListener("click", () => { selectedFiles = []; renderFileList(); });
+
+convertBtn.addEventListener("click", async () => {
+  if (!selectedFiles.length) return;
+  convertBtn.disabled = true; clearBtn.disabled = true;
+  resultList.innerHTML = ""; errListEl.textContent = "";
+  convertedBlobs = []; zipBtn.style.display = "none";
+  resultsEl.style.display = ""; progressWrap.style.display = "block";
+  const quality = Number(qualitySlider.value) / 100;
+  const total = selectedFiles.length;
+  let done = 0;
+  for (const file of selectedFiles) {
+    progressBar.value = Math.round((done / total) * 100);
+    progressLabel.textContent = "Converting " + (done + 1) + " / " + total + ": " + file.name;
+    try {
+      const blob = await convertTifToJpg(file, quality);
+      const outName = file.name.replace(/\.(tif|tiff)$/i, ".jpg");
+      convertedBlobs.push({ name: outName, blob });
+      const url = URL.createObjectURL(blob);
+      const li = document.createElement("li");
+      li.className = "result-item ok";
+      li.innerHTML = '<span class="name" title="' + esc(file.name) + '">✅ ' + esc(outName) + '</span>' +
+        '<a class="dl-btn" href="' + url + '" download="' + esc(outName) + '">Download</a>';
+      resultList.appendChild(li);
+    } catch (err) {
+      const li = document.createElement("li");
+      li.className = "result-item err";
+      li.textContent = "✗ " + file.name + ": " + err.message;
+      resultList.appendChild(li);
+    }
+    done++;
+  }
+  progressBar.value = 100;
+  progressLabel.textContent = "Done! " + done + " file(s) processed.";
+  const ok = convertedBlobs.length;
+  resultTitle.textContent = ok + " file" + (ok !== 1 ? "s" : "") + " converted" +
+    (done - ok ? ", " + (done - ok) + " failed" : "");
+  if (ok > 1) zipBtn.style.display = "";
+  convertBtn.disabled = false; clearBtn.disabled = false;
+});
+
+zipBtn.addEventListener("click", async (e) => {
+  e.preventDefault();
+  zipBtn.textContent = "Zipping…"; zipBtn.style.pointerEvents = "none";
+  const zip = new JSZip();
+  for (const { name, blob } of convertedBlobs) zip.file(name, blob);
+  const content = await zip.generateAsync({ type: "blob" });
+  const url = URL.createObjectURL(content);
+  const a = document.createElement("a");
+  a.href = url; a.download = "converted_images.zip"; a.click();
+  URL.revokeObjectURL(url);
+  zipBtn.textContent = "⬇ Download All (ZIP)"; zipBtn.style.pointerEvents = "";
+});
+
+function convertTifToJpg(file, quality) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const buf = e.target.result;
+        const ifds = UTIF.decode(buf);
+        if (!ifds || ifds.length === 0) throw new Error("No image frames found");
+        UTIF.decodeImage(buf, ifds[0]);
+        const ifd = ifds[0];
+        const w = ifd.width, h = ifd.height;
+        if (!w || !h) throw new Error("Could not read image dimensions");
+        const rgba = UTIF.toRGBA8(ifd);
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        const imgData = ctx.createImageData(w, h);
+        imgData.data.set(rgba);
+        ctx.putImageData(imgData, 0, 0);
+        canvas.toBlob((blob) => {
+          if (!blob) { reject(new Error("Canvas conversion failed")); return; }
+          resolve(blob);
+        }, "image/jpeg", quality);
+      } catch (err) { reject(err); }
+    };
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function esc(str) {
+  return str.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+</script>
+</body>
+</html>
