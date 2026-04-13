@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TIF → JPG Converter</title>
-  <script src="https://cdn.jsdelivr.net/npm/utif2@1.2.0/dist/UTIF.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -134,7 +134,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<!-- <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script> -->
 <script>
 let selectedFiles = [];
 let convertedBlobs = [];
@@ -202,7 +202,9 @@ convertBtn.addEventListener("click", async () => {
     progressBar.value = Math.round((done / total) * 100);
     progressLabel.textContent = "Converting " + (done + 1) + " / " + total + ": " + file.name;
     try {
-      const blob = await convertTifToJpg(file, quality);
+      const blob = await convertTifToJpg(file, quality, (msg) => {
+        progressLabel.textContent = file.name + ": " + msg;
+      });
       const outName = file.name.replace(/\.(tif|tiff)$/i, ".jpg");
       convertedBlobs.push({ name: outName, blob });
       const url = URL.createObjectURL(blob);
@@ -226,6 +228,16 @@ convertBtn.addEventListener("click", async () => {
     (done - ok ? ", " + (done - ok) + " failed" : "");
   if (ok > 1) zipBtn.style.display = "";
   convertBtn.disabled = false; clearBtn.disabled = false;
+
+  // Auto-download converted files
+  for (const { name, blob } of convertedBlobs) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
 });
 
 zipBtn.addEventListener("click", async (e) => {
@@ -241,33 +253,73 @@ zipBtn.addEventListener("click", async (e) => {
   zipBtn.textContent = "⬇ Download All (ZIP)"; zipBtn.style.pointerEvents = "";
 });
 
-function convertTifToJpg(file, quality) {
+async function convertTifToJpg(file, quality, onProgress) {
+  if (typeof GeoTIFF === "undefined") throw new Error("GeoTIFF library failed to load — check your internet connection");
+
+  if (onProgress) onProgress("Reading file…");
+  const buf = await file.arrayBuffer();
+
+  if (onProgress) onProgress("Decoding TIF…");
+  const tiff = await GeoTIFF.fromArrayBuffer(buf);
+  const image = await tiff.getImage();
+  const w = image.getWidth();
+  const h = image.getHeight();
+  if (!w || !h) throw new Error("Could not read image dimensions (w=" + w + ", h=" + h + ")");
+
+  if (onProgress) onProgress("Reading pixels (" + w + "×" + h + ")…");
+  const rasters = await image.readRasters();
+  const samplesPerPixel = rasters.length;
+
+  // Build RGBA pixel data
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    if (samplesPerPixel >= 3) {
+      rgba[i * 4]     = rasters[0][i]; // R
+      rgba[i * 4 + 1] = rasters[1][i]; // G
+      rgba[i * 4 + 2] = rasters[2][i]; // B
+      rgba[i * 4 + 3] = samplesPerPixel >= 4 ? rasters[3][i] : 255; // A
+    } else {
+      // Grayscale
+      const v = rasters[0][i];
+      rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v;
+      rgba[i * 4 + 3] = 255;
+    }
+  }
+
+  // Browser canvas size limits — scale down if needed
+  const MAX_DIM = 16384;
+  const MAX_AREA = 16384 * 16384;
+  let outW = w, outH = h;
+  if (outW > MAX_DIM || outH > MAX_DIM || outW * outH > MAX_AREA) {
+    const scale = Math.min(MAX_DIM / outW, MAX_DIM / outH, Math.sqrt(MAX_AREA / (outW * outH)));
+    outW = Math.floor(outW * scale);
+    outH = Math.floor(outH * scale);
+    if (onProgress) onProgress("Scaling " + w + "×" + h + " → " + outW + "×" + outH + " (browser limit)…");
+  }
+
+  if (onProgress) onProgress("Rendering to canvas…");
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = w; srcCanvas.height = h;
+  const srcCtx = srcCanvas.getContext("2d");
+  if (!srcCtx) throw new Error("Failed to get 2D context");
+  const imgData = srcCtx.createImageData(w, h);
+  imgData.data.set(rgba);
+  srcCtx.putImageData(imgData, 0, 0);
+
+  let outCanvas = srcCanvas;
+  if (outW !== w || outH !== h) {
+    outCanvas = document.createElement("canvas");
+    outCanvas.width = outW; outCanvas.height = outH;
+    const outCtx = outCanvas.getContext("2d");
+    if (!outCtx) throw new Error("Failed to get 2D context for output canvas");
+    outCtx.drawImage(srcCanvas, 0, 0, outW, outH);
+  }
+
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const buf = e.target.result;
-        const ifds = UTIF.decode(buf);
-        if (!ifds || ifds.length === 0) throw new Error("No image frames found");
-        UTIF.decodeImage(buf, ifds[0]);
-        const ifd = ifds[0];
-        const w = ifd.width, h = ifd.height;
-        if (!w || !h) throw new Error("Could not read image dimensions");
-        const rgba = UTIF.toRGBA8(ifd);
-        const canvas = document.createElement("canvas");
-        canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        const imgData = ctx.createImageData(w, h);
-        imgData.data.set(rgba);
-        ctx.putImageData(imgData, 0, 0);
-        canvas.toBlob((blob) => {
-          if (!blob) { reject(new Error("Canvas conversion failed")); return; }
-          resolve(blob);
-        }, "image/jpeg", quality);
-      } catch (err) { reject(err); }
-    };
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsArrayBuffer(file);
+    outCanvas.toBlob((blob) => {
+      if (!blob) { reject(new Error("Canvas toBlob() failed — image may be too large")); return; }
+      resolve(blob);
+    }, "image/jpeg", quality);
   });
 }
 
